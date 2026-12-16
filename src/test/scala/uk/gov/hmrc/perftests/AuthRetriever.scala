@@ -16,48 +16,56 @@
 
 package uk.gov.hmrc.perftests
 
-import io.gatling.http.HeaderNames.Authorization
-import org.apache.pekko.actor.ActorSystem
-import play.api.libs.json.Json
-import play.api.libs.ws.JsonBodyWritables.writeableOf_JsValue
-import play.api.libs.ws.ahc.StandaloneAhcWSClient
+import java.net.URI
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.time.Duration
 import uk.gov.hmrc.performance.conf.ServicesConfiguration
 
-import scala.concurrent.Await
-import scala.concurrent.duration.DurationInt
-
 object AuthRetriever extends ServicesConfiguration {
-  private implicit val system: ActorSystem = ActorSystem()
-  val wsClient: StandaloneAhcWSClient      = StandaloneAhcWSClient()
 
   private val authApiBaseUrl: String = baseUrlFor("auth-login-api")
   private val authApiUrl: String     = s"$authApiBaseUrl/application/session/login"
 
+  private val client: HttpClient = HttpClient
+    .newBuilder()
+    .connectTimeout(Duration.ofSeconds(5))
+    .build()
+
   def getAuthToken: String = {
-    val response = Await.result(
-      wsClient
-        .url(authApiUrl)
-        .post(
-          Json.obj(
-            "clientId"        -> "e4419866-68c3-4f4d-b747-61e074fe7fe0",
-            "authProvider"    -> "PrivilegedApplication",
-            "applicationId"   -> "d1a5d6cb-2b18-420d-bf3c-d7b1492389fe",
-            "applicationName" -> "national-insurance-contribution-and-credits-api",
-            "enrolments"      -> Json.arr(),
-            "ttl"             -> 5000
-          )
-        ),
-      5.seconds
+    val payload =
+      """{"clientId":"e4419866-68c3-4f4d-b747-61e074fe7fe0",
+        |"authProvider":"PrivilegedApplication",
+        |"applicationId":"d1a5d6cb-2b18-420d-bf3c-d7b1492389fe",
+        |"applicationName":"national-insurance-contribution-and-credits-api",
+        |"enrolments":[],
+        |"ttl":5000}""".stripMargin
+
+    val request = HttpRequest
+      .newBuilder()
+      .uri(URI.create(authApiUrl))
+      .timeout(Duration.ofSeconds(5))
+      .header("Content-Type", "application/json")
+      .POST(HttpRequest.BodyPublishers.ofString(payload))
+      .build()
+
+    val response = client.send(
+      request,
+      HttpResponse.BodyHandlers.ofString()
     )
 
-    require(response.status == 201, "Unable to create auth token")
+    require(
+      response.statusCode() == 201,
+      s"Unable to create auth token. HTTP status: ${response.statusCode()}"
+    )
 
-    response.headers
-      .getOrElse(Authorization.toString, Seq("unable to get auth header"))
+    response
+      .headers()
+      .allValues("Authorization")
+      .toArray(new Array[String](0))
+      .toSeq
       .flatMap(_.split(","))
       .find(_.startsWith("Bearer"))
       .get
-
   }
 
 }
